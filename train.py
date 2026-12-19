@@ -9,7 +9,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import accuracy_score, f1_score, log_loss
 from threadpoolctl import threadpool_limits
 from data import OUT, NAMES, audit, load_pixels
-from models import setup, batch, compact, TinyViT, extract, BATCH, EPOCHS
+from models import setup, batch, compact, TinyViT, extract, BATCH, EPOCHS, DEVICE
 
 def arrays(frame):
     x = torch.from_numpy(load_pixels(frame))
@@ -20,7 +20,7 @@ def arrays(frame):
 def infer(model,x,idx):
     model.eval()
     logits = torch.cat([model(batch(x,b)) for b in idx.split(BATCH)])
-    return logits.softmax(1).numpy()
+    return logits.softmax(1).cpu().numpy()
 
 def metrics(y, probs):
     pred = probs.argmax(1)
@@ -31,6 +31,7 @@ def train_neural(name, x, y, tr, va):
     setup()
     tic = time.perf_counter()
     model, lr = (compact(),.003) if name=='cnn' else (TinyViT(),.001)
+    model = model.to(DEVICE)
     print(name,'parameters',sum(p.numel() for p in model.parameters()),flush=True)
     opt = torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt,T_max=EPOCHS)
@@ -42,11 +43,12 @@ def train_neural(name, x, y, tr, va):
         for b in tr[torch.randperm(len(tr))].split(BATCH):
             opt.zero_grad(set_to_none=True)
             logits = model(batch(x,b,augment=True))
-            loss = criterion(logits,y[b])
+            targets = y[b].to(DEVICE)
+            loss = criterion(logits,targets)
             loss.backward()
             opt.step()
             train_loss += loss.item()*len(b)
-            right += int((logits.argmax(1)==y[b]).sum())
+            right += int((logits.argmax(1)==targets).sum())
         scores = metrics(y[va].numpy(),infer(model,x,va))
         row = dict(epoch=epoch,lr=opt.param_groups[0]['lr'],train_loss=train_loss/len(tr),
                    train_accuracy=right/len(tr),**scores,seconds=time.perf_counter()-tic)

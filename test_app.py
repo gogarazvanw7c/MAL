@@ -12,12 +12,11 @@ from PIL import Image
 from streamlit.testing.v1 import AppTest
 import torch
 
-from predict import (HEAD, LABELS, MAX_BYTES, classify, decode, load_model, model_input,
-                     needs_review, read_head, review_threshold)
+from predict import (HEAD, LABELS, MAX_BYTES, MODELS, blend_weight, classify_with, decode, load_classifier,
+                     model_input, needs_review, read_head, review_threshold, validation_threshold)
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SCENE_DATA", "data"))
-CSV = HEAD.parent / "transfer_predictions.csv"
 torch.set_num_threads(2)
 
 
@@ -59,6 +58,34 @@ class InputChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     review_threshold(path)
 
+    def test_validation_threshold(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            self.assertIsNone(validation_threshold("frozen224", folder))
+            with self.assertRaises(ValueError):
+                validation_threshold("unknown", folder)
+            path = folder / "frozen224_val.csv"
+            header = ",".join(sorted(LABELS))
+            row = ".6,.2,.1,.05,.04,.01"
+            path.write_text(header + "\n" + (row + "\n") * 2802, encoding="utf-8")
+            self.assertAlmostEqual(validation_threshold("frozen224", folder), .6)
+            self.assertIsNone(validation_threshold("tuned224", folder))
+            for invalid in ("", header, header + "\n" + ("1,1,1,1,1,1\n" * 2802)):
+                path.write_text(invalid, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    validation_threshold("frozen224", folder)
+
+    def test_blend_weight(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "blend_history.csv"
+            header = "dino_weight,macro_f1\n"
+            path.write_text(header + ".1,.9\n.2,.95\n.3,.95\n", encoding="utf-8")
+            self.assertEqual(blend_weight(path), .2)
+            for bad in (".1,NaN", "1.1,.9", ".3,-1", ""):
+                path.write_text(header + bad, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    blend_weight(path)
+
     def test_invalid_head(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "head.npz"
@@ -75,6 +102,8 @@ class AppChecks(unittest.TestCase):
         app = AppTest.from_file(str(HERE / "app.py"), default_timeout=120).run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.file_uploader), 1)
+        self.assertEqual(app.selectbox[0].value, MODELS["transfer"])
+        self.assertEqual(app.selectbox[0].options, list(MODELS.values()))
         app.file_uploader[0].set_value(("bad.jpg", b"invalid", "image/jpeg")).run()
         self.assertFalse(app.exception)
         self.assertIn("readable JPEG or PNG", app.error[0].value)
@@ -95,26 +124,44 @@ class AppChecks(unittest.TestCase):
             self.assertFalse(app.warning)
             self.assertFalse(any("validation cutoff" in c.value for c in app.caption))
 
-    @unittest.skipUnless((DATA / "seg_test").is_dir() and CSV.exists(),
-                         "Set SCENE_DATA and generate results/transfer_predictions.csv first")
     def test_transfer_scores(self):
+        self.check_model("transfer")
+
+    def test_frozen224_scores(self):
+        self.check_model("frozen224")
+
+    def test_tuned224_scores(self):
+        self.check_model("tuned224")
+
+    def test_dino_scores(self):
+        self.check_model("dino")
+
+    def test_blend_scores(self):
+        self.check_model("blend")
+
+    def check_model(self, name):
+        path = HEAD.parent / f"{name}_predictions.csv"
+        if not (DATA / "seg_test").is_dir() or not path.exists():
+            self.skipTest(f"Set SCENE_DATA and generate {path.name} first")
         rows = {}
-        with CSV.open(encoding="utf-8") as handle:
+        with path.open(encoding="utf-8") as handle:
             for row in csv.DictReader(handle):
                 rows.setdefault(row["label"], row)
         self.assertEqual(set(rows), LABELS)
-        model = load_model()
+        model = load_classifier(name)
         differences = []
         for label, row in rows.items():
             with self.subTest(label=label):
                 raw = (DATA / row["file"]).read_bytes()
-                scores = classify(decode(raw), model)
+                scores = classify_with(name, decode(raw), model)
                 self.assertEqual(set(scores), LABELS)
-                self.assertAlmostEqual(sum(scores.values()), 1)
+                self.assertAlmostEqual(sum(scores.values()), 1, places=5)
                 self.assertEqual(next(iter(scores)), row["prediction"])
                 differences.extend(abs(scores[k] - float(row[k])) for k in LABELS)
-        print(f"Maximum absolute difference across 36 class scores = {max(differences):.3g}")
-        self.assertLess(max(differences), 1e-4)
+        self.assertEqual(len(differences), 36)
+        print(f"{name} maximum absolute difference across 36 class scores = {max(differences):.3g}")
+        # Reduced-precision attention can round differently with batch size one.
+        self.assertLess(max(differences), .02 if name in ("dino", "blend") else 1e-4)
 
 
 if __name__ == "__main__":

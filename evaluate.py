@@ -6,7 +6,7 @@ import torch
 from scipy.special import softmax
 from sklearn.metrics import precision_recall_fscore_support, confusion_matrix
 from data import OUT, NAMES, SEED
-from models import setup, compact, TinyViT, extract
+from models import setup, compact, TinyViT, extract, DEVICE
 from train import metrics, arrays, infer
 
 ORDER = ['rgb','random','vit','cnn','transfer']
@@ -87,7 +87,7 @@ def evaluate():
         if name in ['cnn','vit']:
             net = compact() if name=='cnn' else TinyViT()
             net.load_state_dict(torch.load(OUT/f'{name}.pt',map_location='cpu',weights_only=True))
-            probs = infer(net,x,torch.arange(len(x)))
+            probs = infer(net.to(DEVICE),x,torch.arange(len(x)))
             params = sum(p.numel() for p in net.parameters())
         else:
             probs, raw = predict_probe(name,x)

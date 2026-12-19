@@ -1,4 +1,6 @@
-"""Model definitions and batch transforms, all on CPU."""
+"""Model definitions and batch transforms, CPU by default and optional CUDA."""
+import os
+os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG', ':4096:8')
 import numpy as np
 import torch
 from torch import nn
@@ -6,6 +8,7 @@ from torchvision.models import resnet18, ResNet18_Weights
 from data import SEED, SIZE, NAMES
 
 BATCH, EPOCHS = 128, 12
+DEVICE = 'cuda' if torch.cuda.is_available() and os.getenv('SCENE_BASE_GPU') == '1' else 'cpu'
 MEAN = torch.tensor([.485,.456,.406])
 STD = torch.tensor([.229,.224,.225])
 
@@ -14,13 +17,18 @@ def setup():
     torch.manual_seed(SEED)
     np.random.seed(SEED)
     torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    if DEVICE == 'cuda':
+        torch.backends.cuda.enable_flash_sdp(False)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+        torch.backends.cuda.enable_math_sdp(True)
 
 def batch(x, indices, augment=False):
     a = x[indices].float().div_(255)
     if augment:
         flip = torch.rand(len(a)) < .5
         a[flip] = a[flip].flip(2)
-    return a.sub_(MEAN).div_(STD).permute(0,3,1,2)
+    return a.sub_(MEAN).div_(STD).permute(0,3,1,2).to(DEVICE)
 
 def compact():
     layers, prev = [], 3
@@ -61,5 +69,5 @@ def extract(name, x, ix):
         return (x[ix].numpy().reshape(len(ix),4,SIZE//4,4,SIZE//4,3)
                 .mean(axis=(2,4)).reshape(len(ix),48)/255)
     setup()
-    net = backbone(name == 'transfer')
-    return np.concatenate([net(batch(x,b)).numpy() for b in ix.split(BATCH)]).astype('float64')
+    net = backbone(name == 'transfer').to(DEVICE)
+    return np.concatenate([net(batch(x,b)).cpu().numpy() for b in ix.split(BATCH)]).astype('float64')
