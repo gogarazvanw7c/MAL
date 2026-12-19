@@ -1,0 +1,13 @@
+# Reference platform: CPython 3.12, Linux x86_64. Install the CPU wheels first.
+torch==2.8.0
+torchvision==0.23.0
+Pillow==13.0.0
+numpy==2.3.5
+pandas==2.2.3
+scikit-learn==1.8.0
+scipy==1.17.0
+matplotlib==3.10.8
+threadpoolctl==3.6.0
+joblib==1.5.3
+nbformat==5.10.4
+ipykernel==6.30.1

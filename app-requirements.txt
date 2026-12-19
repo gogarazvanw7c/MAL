@@ -1,0 +1,2 @@
+# Add to the core environment described in README.md.
+streamlit==1.68.0
