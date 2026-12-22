@@ -1,86 +1,105 @@
 # Natural Scene Classification
 
-The experiment asks whether scene classification can exceed 94% on **all 3,000** official Intel test photographs. The target requires at least 2,821 correct predictions. Each model sees the same class labels and file order. Hyperparameters, the choice of challenger and the confidence cutoff are chosen on validation data. No test cases are rejected for the target calculation.
+[Open the executed notebook](Natural_Scene_Classification.ipynb) · [Download the notebook](https://raw.githubusercontent.com/gogarazvanw7c/MAL/main/Natural_Scene_Classification.ipynb) · [Intel Image Classification dataset](https://www.kaggle.com/datasets/puneet6060/intel-image-classification)
 
-[Open the full notebook](Natural_Scene_Classification.ipynb) · [Intel photographs](https://www.kaggle.com/datasets/puneet6060/intel-image-classification) · [Local upload demo](APP.md)
+How much does ImageNet pretraining help when classifying outdoor photographs? This project compares a CNN trained from scratch, a frozen ResNet-18 with a learned classification head and a small Vision Transformer (ViT) trained from scratch. Each model uses the same photographs at 96 × 96 pixels and predicts one of six labels — **buildings, forest, glacier, mountain, sea or street**.
 
-## Run in Kaggle
+**ResNet-18 classified 33 more photographs correctly than the CNN** in the Windows CPU run. The notebook includes a summary of predictions, confusion matrices, examples of errors and a t-SNE comparison. Open section 18 to inspect the saved outputs without training.
 
-1. Download the notebook file via the raw download button. Create a new personal Kaggle notebook. Import the file and use an empty working directory. Keep the notebook private if retaining figures from the dataset.
-2. Add the **Intel Image Classification** dataset by Puneet Bansal, identifier `puneet6060/intel-image-classification`. Select a GPU if available and enable Internet for the official weights. A CPU run takes substantially longer.
-3. Run all cells in order. The setup cell keeps Kaggle's PyTorch and CUDA installation, checks timm and records library versions. The notebook writes the Python modules into the current directory and can replace files with the same names. Do not mix two runs in a folder.
-4. Save the finished version and check the final verification output. Export `results/`, including `runtime.json`, `extension_summary.csv` and the individual predictions. Compare runs using split membership and metrics. Different hardware, numerical precision and software can change some predictions. Keep the CPU and GPU records separate.
+## Results on the official Intel test set
 
-A mounted dataset is preferred. The program can also resolve it through kagglehub or download and verify the archive. No access key belongs in the notebook or a public repository.
+| Model at 96 × 96 px | Correct out of 3,000 | Accuracy | Macro-F1 |
+| --- | ---: | ---: | ---: |
+| Frozen ResNet-18 with ImageNet weights | 2,679 | **89.30%** | **89.54%** |
+| Five-block CNN trained from scratch | 2,646 | 88.20% | 88.31% |
+| Tiny ViT trained from scratch | 2,154 | 71.80% | 71.64% |
+| Frozen ResNet-18 with random weights | 1,928 | 64.27% | 64.06% |
+| 4 × 4 RGB grid | 1,638 | 54.60% | 53.24% |
 
-## Run locally
+The last two rows are controls. The random ResNet tests how much the architecture contributes without pretraining. The RGB grid uses only coarse colour information.
 
-Use 64-bit CPython 3.12. The reference CPU environment is Linux x86-64. Allow several GB of RAM and at least 5 GB of free storage besides installed dependencies. The initial download is approximately 500 MB for the archive and both weight files. The 224 px residual run uses a temporary 1.4 GB feature cache.
+The audit compared decoded pixels and removed 28 training records, including three copies of test images. A stratified split with seed 36 left **11,204 training images** and **2,802 validation images**. All 3,000 official test images stayed in the evaluation. The 7,301 unlabelled images were excluded.
 
-Use the supplied Python modules or download the notebook and requirements file into an empty working directory. On Windows PowerShell, create and activate a virtual environment.
+Both networks trained from scratch ran for 12 epochs. Validation macro-F1 determined the checkpoint or classifier setting for each model. ResNet-18 led the CNN by 1.23 macro-F1 percentage points. The paired 95% interval was 0.06 to 2.42 points over 2,000 within-class bootstrap samples. This interval measures test sampling uncertainty for the fitted models. Results can vary with the training seed, hardware and software.
+
+### What the feature maps show
+
+The three t-SNE plots use the same 1,200 validation photographs, 200 per class. The CNN produces 128 features per image, the ViT 64 and ResNet-18 512. Each plot has its own axes. Compare which classes mix within each plot. A cluster's position in one panel has no direct counterpart in another. The classifiers use the original features.
+
+### Separate 224 px experiment
+
+The extended study adds a frozen ResNet-18, a partially fine-tuned ResNet-18, a frozen DINOv2 ViT-S/14 and a weighted blend. In the earlier Kaggle T4 run, validation macro-F1 selected DINOv2. It classified 2,855 of 3,000 test photographs correctly (95.17% accuracy, 95.27% macro-F1). The notebook reports these runs separately from the Windows results above.
+
+## Run the revised notebook
+
+**Start with the notebook in a new folder.** Its `%%writefile` cells create the matching Python modules, including `study.py`, `app.py` and `predict.py`. The standalone scripts in the repository are from the earlier experiment. Running the notebook replaces files with matching names. Keep any existing results in a separate folder.
+
+GitHub displays saved outputs. A local Streamlit session also needs the trained files in `results/`. A fresh run creates them, or you can copy the complete folder from a matching run.
+
+### Option 1 — Kaggle
+
+1. Import [Natural_Scene_Classification.ipynb](Natural_Scene_Classification.ipynb) into a new Kaggle notebook. Attach `puneet6060/intel-image-classification`.
+2. Enable Internet for pretrained weights and select a GPU if available. A fresh Kaggle session defaults to `full`. For the five-model study, replace the `MODE = ...` line in the environment cell with `MODE = "base"`.
+3. Run all cells in order. Check the run log in section 17 and the tables and figures in section 18.
+4. To run the app locally, transfer the generated Python files, both requirements files and the complete `results/` directory from `/kaggle/working/` into one folder. Follow the local installation steps, then skip to the Streamlit section.
+
+### Option 2 — Local JupyterLab
+
+Place the notebook, [requirements.txt](requirements.txt) and [app-requirements.txt](app-requirements.txt) in a new folder. Open a terminal there. Use 64-bit Python 3.12 and create a virtual environment.
+
+**Windows PowerShell**
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-On Linux use the following commands.
+**Linux**
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
-Install the reference CPU editions before the remaining dependencies.
+**Both platforms** — install the CPU packages in the active environment.
 
 ```bash
 python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
-python -m pip install -r requirements.txt
-python -m pip install jupyterlab
-python -m jupyter lab
+python -m pip install -r requirements.txt -r app-requirements.txt jupyterlab
 ```
 
-Select the environment's kernel and use **Run All**. Alternatively use the command line in the directory containing all modules.
+1. Allow the notebook to download the dataset, or extract the Intel archive and set `SCENE_DATA` to the parent of `seg_train`, `seg_test` and `seg_pred`. For example, in PowerShell use `$env:SCENE_DATA = "D:\Intel"` before launching JupyterLab. The first run needs Internet for uncached weights.
+2. Run `python -m jupyter lab`, open the notebook and select the kernel from this environment.
+3. Choose a mode in the environment cell and select **Run All**. A fresh local folder defaults to `base`. If `results/summary.csv` exists, the default is `verify-base`.
 
-| Command | Inputs and outcome |
+| Mode | Purpose |
 | --- | --- |
-| `python study.py` | Full study from source images to nine rows of results. |
-| `python study.py --mode base` | Five original models at 96 px. |
-| `python study.py --mode extend` | Existing base results and original photographs. Train the 224 px challengers and compute all comparisons. |
-| `python study.py --mode verify` | Check an existing full results directory offline and regenerate the comparison tables and plot. |
-| `python check_head.py` | Reconstruct 36,000 class scores from the stored test features of the two frozen classifiers. |
+| `base` | Train and evaluate the five 96 px systems and produce the plots. |
+| `verify-base` | Check saved results offline and reconstruct all 18,000 ResNet-18 class scores from saved features. |
+| `full` | Run all nine systems from the original photographs. |
+| `extend` | Add the four 224 px systems to a completed base run using the original images. |
+| `verify` | Check an existing nine-system run and rebuild the comparison tables. |
 
-The notebook supports full, extend and verify through MODE. Keep the defaults for an independent reproduction. Leave SCENE_BASE_GPU unset to retain CPU inference for the five initial systems. For an all-CPU run on a GPU host, hide the GPU by setting CUDA_VISIBLE_DEVICES to an empty string before launching Python. The notebook enables the CUDA path for all supported networks on Kaggle. scikit-learn computations use the CPU.
+Once the notebook has written the modules, you can rerun a mode from the same directory. For example, `python study.py --mode verify-base` checks the saved five-model results.
 
-## Data and models
+## Try your own photograph in Streamlit
 
-If automatic data retrieval is unavailable, download the original [Kaggle archive](https://www.kaggle.com/datasets/puneet6060/intel-image-classification) and extract it under data. Alternatively set SCENE_DATA to the parent of seg_train, seg_test and seg_pred. The archive contains nested folders with those names. Images remain with their original authors. This public repository contains only source files and instructions.
-
-| Resource | SHA-256 for the reference file |
-| --- | --- |
-| Intel archive | `3921405607c3e9d67a3459b6c629894c3a723aa1647f9310b6793da306e89337` |
-| [ResNet-18 ImageNet V1](https://download.pytorch.org/models/resnet18-f37072fd.pth) | `f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec` |
-| [DINOv2 ViT-S/14](https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth) | `b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9` |
-
-Both neural checkpoints are cached in the torch hub checkpoints directory. The fitted heads, predictions and test features are generated in results. For an offline workshop, cache the official weights in advance. Use only trusted weights.
-
-## Reading the results
-
-- The split audit removes three training copies of test photographs, twenty records with contradictory training labels and five redundant rows. This leaves 11,204 training images, 2,802 validation images and the official 3,000 test images. The 7,301 unlabelled photographs have no role in the scores.
-- The initial study compares RGB, a random frozen ResNet-18, a small ViT, a compact CNN and a frozen ImageNet ResNet-18. The exploratory extension reuses that benchmark after the original results were known. It tests a frozen ResNet-18 at 224 px, its fine-tuned counterpart, a frozen DINOv2 transformer and a probability average of the two latter systems.
-- In the blend, the DINOv2 weight ranges from 0.1 to 0.9 in steps of 0.1. The lowest tied weight wins. Decisions use the largest combined class score. No test label determines this choice.
-- Inspect `extension_summary.csv` for the validation selection and the strict test target. Read `extension_paired.csv` for differences in accuracy and macro-F1 with stratified paired bootstrap intervals. The Wilson intervals describe one accuracy at a time. None of these intervals measures seed variability or performance on another collection.
-- Inspect `extension_confusion.csv`, `extension_class_metrics.csv` and `extension_review.csv`. The latter reports accuracy among retained cases separately from accuracy on the full benchmark. The t-SNE plot uses only validation features from the original frozen model.
-- The [Lab 4 example](https://www.kaggle.com/code/viorelsorinilie/image-classification-using-cnn-94-accuracy) reports accuracy on its own 2,806 validation images. Its demonstration uses glacier/21982.jpg. Compare protocols before comparing percentages.
-
-## Local application
-
-After a full run, follow [APP.md](APP.md) or use the commands below. The optional app does not need to be running while the experiment trains.
+In the active environment, from the folder containing the generated `app.py` and `results/`, run the tests and start the local server.
 
 ```bash
-python -m pip install -r app-requirements.txt
 python -m unittest -v test_app.py
 python -m streamlit run app.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
 ```
 
-The notebook includes paper and software references and a statement describing AI assistance.
+1. Open [127.0.0.1:8501](http://127.0.0.1:8501) or the local address printed in the terminal. Keep the terminal open.
+2. Choose a classifier and upload one JPEG or PNG photograph up to 8 MiB, 16 megapixels and 8,192 pixels per side. The app processes the photograph locally in memory.
+3. Select **Compare 96 px classifiers on this photo** to see how the CNN, ViT and ResNet-18 rank the same scene. Open **Compare feature maps from all three models** to inspect the fixed validation sample.
+4. Press **Ctrl+C** in the server terminal to stop the app.
+
+The app always picks one of the six labels, even for an unrelated image. A low top score prompts a review using a cutoff set on validation data. The review flag leaves the test denominator unchanged.
+
+If a model is missing, check that `results/` contains `cnn.pt`, `vit.pt` and `transfer.npz` for the three main classifiers. Keep the validation files and `figures/tsne_comparison.png` with them. Pretrained backbones also need their weights locally or Internet access on first use. Tests that require unavailable photographs or additional models may be skipped.
+
+## Sources
+
+The starting point was [Shanmuka Sadhu's Intel CNN tutorial](https://medium.com/@shanmuka.sadhu/intel-image-classification-using-cnns-and-different-optimizers-8ba8b1ca514e). The notebook describes the changes to the architecture, split and evaluation protocol. It includes references for [ResNet](https://arxiv.org/abs/1512.03385), [Vision Transformer](https://arxiv.org/abs/2010.11929), [t-SNE](https://www.jmlr.org/papers/v9/vandermaaten08a.html) and [DINOv2](https://arxiv.org/abs/2304.07193).
