@@ -18,11 +18,27 @@ def predict_probe(name,x):
         scaled = (raw - h['mean'])/h['scale']
         return softmax(scaled @ h['coef'].T + h['intercept'],axis=1), raw
 
+def save_validation_scores(va, pixels, y):
+    """Export the two scratch classifiers' review distributions on validation only."""
+    if not va.split.eq('validation').all():
+        raise ValueError('Only validation rows may determine a review cutoff.')
+    for name, create in [('cnn',compact),('vit',TinyViT)]:
+        model = create()
+        model.load_state_dict(torch.load(OUT/f'{name}.pt',map_location='cpu',weights_only=True))
+        probs = infer(model.to(DEVICE),pixels,torch.arange(len(va)))
+        f1 = metrics(y.numpy(),probs)['macro_f1']
+        assert np.isclose(f1,pd.read_csv(OUT/f'{name}_history.csv').macro_f1.max())
+        frame = va[['file','label']].copy()
+        frame['prediction'] = np.array(NAMES)[probs.argmax(axis=1)]
+        frame[NAMES] = probs
+        frame.to_csv(OUT/f'{name}_val.csv',index=False)
+
 def fit_threshold(df):
     """Retain about 90% on validation. Do not use any test scores for the cutoff."""
     setup()
     va = df.loc[df.split=='validation'].reset_index(drop=True)
     pixels, y = arrays(va)
+    save_validation_scores(va, pixels, y)
     probs, _ = predict_probe('transfer',pixels)
     conf = probs.max(1)
     cutoff = float(np.quantile(conf,.1,method='linear'))

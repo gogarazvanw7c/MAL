@@ -1,4 +1,4 @@
-"""Single-image inference for the four pretrained scene classifiers and their two-model blend."""
+"""Single-image inference for the scratch models, pretrained classifiers and blend."""
 from io import BytesIO
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageOps
 import torch
 from torchvision.models import ResNet18_Weights, resnet18
 
@@ -14,11 +14,28 @@ HEAD = Path(__file__).resolve().parent / "results" / "transfer.npz"
 LABELS = {"buildings", "forest", "glacier", "mountain", "sea", "street"}
 MODELS = {
     "transfer": "ResNet-18 · frozen · 96 px",
+    "cnn": "Compact CNN · from scratch · 96 px",
+    "vit": "Tiny ViT · from scratch · 96 px",
     "frozen224": "ResNet-18 · frozen · 224 px",
     "tuned224": "ResNet-18 · fine-tuned · 224 px",
     "dino": "DINOv2 ViT-S/14 · frozen · 224 px",
     "blend": "Tuned ResNet-18 + DINOv2 · 224 px",
 }
+CHECKPOINTS = {
+    "transfer": ("transfer.npz",),
+    "cnn": ("cnn.pt",),
+    "vit": ("vit.pt",),
+    "frozen224": ("frozen224.npz",),
+    "tuned224": ("frozen224.npz", "tuned224.pt"),
+    "dino": ("dino.npz",),
+    "blend": ("frozen224.npz", "tuned224.pt", "dino.npz", "blend_history.csv"),
+}
+
+
+def available_models(folder: Path = HEAD.parent) -> list[str]:
+    return [k for k in MODELS if all((folder / f).is_file() for f in CHECKPOINTS[k])]
+
+
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 
@@ -50,7 +67,7 @@ def decode(raw: bytes) -> Image.Image:
                 raise ValueError("Select an image up to 16 megapixels and 8192 pixels per side.")
             if getattr(source, "is_animated", False):
                 raise ValueError("Choose a single still image.")
-            return source.convert("RGB")
+            return ImageOps.exif_transpose(source).convert("RGB")
     except (OSError, SyntaxError, Image.DecompressionBombError) as err:
         raise ValueError("Choose a readable JPEG or PNG photograph.") from err
 
@@ -84,7 +101,17 @@ def read_head(path: Path) -> dict:
 def load_model(path: Path = HEAD):
     """Reuse the locally cached ImageNet weights if available."""
     head = read_head(path)
-    net = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1, progress=False)
+    local = HEAD.parent / "resnet18-f37072fd.pth"
+    if local.is_file():
+        import hashlib
+        with local.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec":
+            raise ValueError("Check the local ResNet-18 weights.")
+        net = resnet18(weights=None)
+        net.load_state_dict(torch.load(local, map_location="cpu", weights_only=True))
+    else:
+        net = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1, progress=False)
     net.fc = torch.nn.Identity()
     return net.requires_grad_(False).eval().to(memory_format=torch.channels_last), head
 
@@ -132,6 +159,12 @@ def blend_weight(path: Path = HEAD.parent / "blend_history.csv") -> float:
 
 def load_classifier(name: str):
     """Import the optional encoders only when a user selects them."""
+    if name in ("cnn", "vit"):
+        from models import compact, TinyViT
+        model = compact() if name == "cnn" else TinyViT()
+        weights = torch.load(HEAD.parent / f"{name}.pt", map_location="cpu", weights_only=True)
+        model.load_state_dict(weights)
+        return model.requires_grad_(False).eval()
     if name == "transfer":
         return load_model()
     if name == "blend":
@@ -153,7 +186,11 @@ def load_classifier(name: str):
 @torch.inference_mode()
 def classify_with(name: str, image: Image.Image, model) -> dict[str, float]:
     """Reuse the experiment's transformations and precision for one photograph."""
-    if name == "transfer":
+    if name in ("cnn", "vit"):
+        from data import NAMES
+        prob = model(model_input(image)).softmax(dim=1)[0].cpu().numpy()
+        scores = {NAMES[i]: float(prob[i]) for i in np.argsort(-prob, kind="stable")}
+    elif name == "transfer":
         scores = classify(image, model)
     elif name == "blend":
         weight, dino_model, tuned_model = model

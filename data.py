@@ -9,7 +9,7 @@ from sklearn.model_selection import train_test_split
 
 NAMES = ['buildings', 'forest', 'glacier', 'mountain', 'sea', 'street']
 SEED, SIZE = 36, 96
-OUT = Path('results')
+OUT = Path(__file__).resolve().parent / 'results'
 def locate_data():
     if os.getenv('SCENE_DATA'):
         return Path(os.environ['SCENE_DATA'])
@@ -30,6 +30,7 @@ def locate_data():
         return Path('/kaggle/temp/intel-scene-data')
     return Path('data')
 
+DIGEST = '3921405607c3e9d67a3459b6c629894c3a723aa1647f9310b6793da306e89337'
 ROOT = locate_data()
 OUT.mkdir(exist_ok=True)
 
@@ -37,20 +38,21 @@ def get_data():
     """Download only the reference archive, verify it, and extract to a fresh folder."""
     import urllib.request
     import zipfile
-    if (ROOT / 'seg_train').exists():
+    if (ROOT / 'seg_train').is_dir() and (ROOT / 'seg_test').is_dir():
         return
+    if (ROOT / 'seg_train').exists() or (ROOT / 'seg_test').exists():
+        raise ValueError('Incomplete Intel data. Set SCENE_DATA to the parent of both labelled folders.')
     ROOT.mkdir(exist_ok=True, parents=True)
     package = ROOT / 'intel.zip'
-    if not package.exists():
+    candidate = package if package.exists() else package.with_suffix('.part')
+    if candidate != package:
         url = 'https://api.kaggle.com/v1/datasets/download/puneet6060/intel-image-classification'
-        urllib.request.urlretrieve(url, package)
-    with package.open('rb') as f:
-        h = hashlib.sha256()
-        for block in iter(lambda: f.read(2**20), b''):
-            h.update(block)
-        digest = h.hexdigest()
-    if digest != '3921405607c3e9d67a3459b6c629894c3a723aa1647f9310b6793da306e89337':
-        raise ValueError('Unexpected archive. Inspect the download and see the manual data instructions.')
+        urllib.request.urlretrieve(url, candidate)
+    with candidate.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != DIGEST:
+            raise ValueError('Unexpected archive. See manual data instructions in README.md.')
+    if candidate != package:
+        candidate.replace(package)
     with zipfile.ZipFile(package) as z:
         z.extractall(ROOT)
 

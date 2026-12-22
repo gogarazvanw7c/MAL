@@ -15,10 +15,16 @@ def run(*items):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode',choices=('full','extend','verify','base'),default='full')
+    parser.add_argument('--mode',choices=('full','extend','verify','base','verify-base'),default='full')
     args=parser.parse_args()
+    os.chdir(Path(__file__).resolve().parent)
     out = Path('results')
     out.mkdir(exist_ok=True)
+    if args.mode == 'verify-base':
+        run('verify.py')
+        from check_head import check
+        check('transfer','test_features.npy')
+        return
     if args.mode!='verify':
         import torch
         from data import ROOT

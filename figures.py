@@ -62,6 +62,32 @@ def plot_map():
     a.set_axis_off()
     save(fig,'tsne')
 
+def compare_maps():
+    if not (OUT / 'feature_comparison.csv').exists():
+        return
+    stats = pd.read_csv(OUT / 'feature_comparison.csv').set_index('model')
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+    fig.subplots_adjust(left=.01, right=.99, bottom=.14, top=.80, wspace=.06)
+    panels = [('cnn','Compact CNN'), ('vit','Tiny ViT'), ('transfer','ImageNet ResNet-18')]
+    for axis, (key, title) in zip(axes, panels):
+        fname = 'tsne.csv' if key == 'transfer' else f'tsne_{key}.csv'
+        data = pd.read_csv(OUT / fname)
+        for label, colour, marker in zip(NAMES, PALETTE, ['o','^','s','D','v','P']):
+            points = data[data.label == label]
+            axis.scatter(points.x, points.y, s=12, c=colour, marker=marker, label=label,
+                         alpha=.83, linewidth=.2, edgecolor='white')
+        axis.set_axis_off()
+        axis.set_aspect('equal', adjustable='datalim')
+        row = stats.loc[key]
+        axis.set_title(title, fontsize=14, fontweight='bold', color=INK, pad=23)
+        axis.text(.5, 1.02, f'{int(row.dimensions)} features  ·  trustworthiness {row.trustworthiness:.3f}',
+                  ha='center', color='#425D70', fontsize=10, transform=axis.transAxes)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, [x.title() for x in labels], loc='lower center', ncol=6,
+               frameon=False, markerscale=2.3, fontsize=11, handletextpad=.1, columnspacing=1.6)
+    save(fig, 'tsne_comparison')
+
+
 def photos():
     t=pd.read_csv(OUT/'transfer_predictions.csv')
     # Show the most confident transfer errors in four prescribed directions.
@@ -87,6 +113,7 @@ def make_figures():
         curves()
         confusion()
         plot_map()
+        compare_maps()
         photos()
 
 if __name__ == '__main__':

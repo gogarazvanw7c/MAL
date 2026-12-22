@@ -12,7 +12,7 @@ from PIL import Image
 from streamlit.testing.v1 import AppTest
 import torch
 
-from predict import (HEAD, LABELS, MAX_BYTES, MODELS, blend_weight, classify_with, decode, load_classifier,
+from predict import (HEAD, LABELS, MAX_BYTES, MODELS, available_models, blend_weight, classify_with, decode, load_classifier,
                      model_input, needs_review, read_head, review_threshold, validation_threshold)
 
 HERE = Path(__file__).resolve().parent
@@ -37,6 +37,25 @@ class InputChecks(unittest.TestCase):
             self.assertEqual(x.dtype, torch.float32)
             expected = -np.array([.485, .456, .406]) / [.229, .224, .225]
             np.testing.assert_allclose(x[0, :, 0, 0], expected, atol=1e-6)
+
+    def test_available_models(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(available_models(root), [])
+            for item in ("cnn.pt", "vit.pt", "tuned224.pt"):
+                (root / item).touch()
+            self.assertEqual(available_models(root), ["cnn", "vit"])
+            (root / "frozen224.npz").touch()
+            self.assertIn("tuned224", available_models(root))
+            self.assertNotIn("blend", available_models(root))
+
+    def test_orientation(self):
+        photo = Image.new("RGB", (20, 10))
+        info = photo.getexif()
+        info[274] = 6
+        buf = BytesIO()
+        photo.save(buf, "JPEG", exif=info)
+        self.assertEqual(decode(buf.getvalue()).size, (10, 20))
 
     def test_invalid_images(self):
         for raw in (b"", b"not a photograph", b"x" * (MAX_BYTES + 1), fixture("L", (8193, 1))):
@@ -98,12 +117,20 @@ class InputChecks(unittest.TestCase):
 
 
 class AppChecks(unittest.TestCase):
+    def test_empty_install(self):
+        with patch("predict.available_models", return_value=[]):
+            app = AppTest.from_file(str(HERE / "app.py"), default_timeout=120).run()
+            self.assertFalse(app.exception)
+            self.assertIn("No trained", app.info[0].value)
+
     def test_streamlit_uploads(self):
+        if "transfer" not in available_models():
+            self.skipTest("Run the base experiment first")
         app = AppTest.from_file(str(HERE / "app.py"), default_timeout=120).run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.file_uploader), 1)
         self.assertEqual(app.selectbox[0].value, MODELS["transfer"])
-        self.assertEqual(app.selectbox[0].options, list(MODELS.values()))
+        self.assertEqual(app.selectbox[0].options, [MODELS[k] for k in available_models()])
         app.file_uploader[0].set_value(("bad.jpg", b"invalid", "image/jpeg")).run()
         self.assertFalse(app.exception)
         self.assertIn("readable JPEG or PNG", app.error[0].value)
@@ -123,6 +150,38 @@ class AppChecks(unittest.TestCase):
             app.run()
             self.assertFalse(app.warning)
             self.assertFalse(any("validation cutoff" in c.value for c in app.caption))
+
+    def test_example(self):
+        if not (HERE / "examples" / "10024.jpg").exists() or "transfer" not in available_models():
+            self.skipTest("The optional validation example and transfer model are required")
+        app = AppTest.from_file(str(HERE / "app.py"), default_timeout=120).run()
+        app.checkbox[0].check().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(len(app.get("progress")), 6)
+        self.assertIn("Predicted scene", app.subheader[-1].value)
+
+    def test_compare_three(self):
+        if not {"transfer", "cnn", "vit"}.issubset(available_models()):
+            self.skipTest("Run the base experiment first")
+        app = AppTest.from_file(str(HERE / "app.py"), default_timeout=120).run()
+        example = HERE / "examples" / "10024.jpg"
+        image = example.read_bytes() if example.exists() else fixture()
+        app.file_uploader[0].set_value(("input.jpg", image, "image/jpeg")).run()
+        for key in ["cnn", "vit", "transfer"]:
+            app.selectbox[0].select(MODELS[key]).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(len(app.get("progress")), 6)
+        app.checkbox[-1].check().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.table[0].value), 3)
+
+    def test_cnn_scores(self):
+        self.check_model("cnn")
+
+    def test_vit_scores(self):
+        self.check_model("vit")
 
     def test_transfer_scores(self):
         self.check_model("transfer")
